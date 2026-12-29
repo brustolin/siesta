@@ -235,8 +235,9 @@ func TestBodyBinding(t *testing.T) {
 		path, body, media, want string
 		code                    int
 	}{
-		{"/required", `{"title":"a","other":1}`, "", `{"title":"a","nested":{"enabled":false}}`, 200},
-		{"/required", `{}`, "application/json; charset=utf-8", `{"title":"","nested":{"enabled":false}}`, 200},
+		{"/required", `{"title":"a","nested":{"enabled":false},"other":1}`, "", `{"title":"a","nested":{"enabled":false}}`, 200},
+		{"/required", `{"title":"a","other":1}`, "", "", 400},
+		{"/required", `{}`, "application/json; charset=utf-8", "", 400},
 		{"/required", "", "", "", 400}, {"/required", " \t\n", "", "", 400}, {"/required", "null", "", "", 400},
 		{"/required", "{", "", "", 400}, {"/required", `{"title":42}`, "", "", 400}, {"/required", `{} {}`, "", "", 400}, {"/required", `{} trailing`, "", "", 400},
 		{"/required", `{}`, "text/plain", "", 400}, {"/required", `{}`, "application/json; broken", "", 400},
@@ -277,5 +278,134 @@ func TestBodyBinding(t *testing.T) {
 	checkJSON(t, w, `"ok"`)
 	if reader.read {
 		t.Fatal("unrelated body consumed")
+	}
+}
+
+type RequiredEmbedded struct {
+	Promoted string `json:"promoted"`
+}
+
+type RequiredAmbiguousA struct {
+	Conflict string
+}
+
+type RequiredAmbiguousB struct {
+	Conflict string
+}
+
+type requiredNode struct {
+	Name string        `json:"name"`
+	Next *requiredNode `json:"next"`
+}
+
+func TestRequiredBodyProperties(t *testing.T) {
+	type body struct {
+		RequiredEmbedded
+		RequiredAmbiguousA
+		RequiredAmbiguousB
+		Count   int                     `json:"count,omitempty"`
+		Enabled bool                    `json:"enabled"`
+		Name    string                  `json:"name"`
+		Items   []requiredNode          `json:"items"`
+		Fixed   [1]requiredNode         `json:"fixed"`
+		Lookup  map[string]requiredNode `json:"lookup"`
+		Any     any                     `json:"any"`
+		Raw     json.RawMessage         `json:"raw"`
+		Date    time.Time               `json:"date"`
+		ID      identifier              `json:"id"`
+		Option  *string                 `json:"option"`
+		Nested  *requiredNode           `json:"nested"`
+		Ignored string                  `json:"-"`
+		private string
+	}
+	app := siesta.New()
+	called := false
+	app.Post("/", func(_ context.Context, r struct {
+		Body *body `siesta:"body"`
+	}) (string, error) {
+		called = true
+		return "ok", nil
+	})
+	valid := `{"promoted":"","count":0,"enabled":false,"name":"","items":[],"fixed":[{"name":""}],"lookup":{},"any":false,"raw":{},"date":"2024-01-02T03:04:05Z","id":"id-test"}`
+	cases := []struct {
+		name, body string
+		failures   []string
+	}{
+		{"zero values", valid, nil},
+		{"omitted optional body", "", nil},
+		{"null optional body", `null`, nil},
+		{"null optional properties", strings.TrimSuffix(valid, "}") + `,"option":null,"nested":null}`, nil},
+		{"case insensitive and ignored", strings.Replace(valid, `"promoted"`, `"PROMOTED"`, 1), nil},
+		{"missing", strings.Replace(valid, `"count":0,`, "", 1), []string{"count is required"}},
+		{"null values", strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(valid, `"enabled":false`, `"enabled":null`), `"items":[]`, `"items":null`), `"raw":{}`, `"raw":null`), []string{"enabled must not be null", "items must not be null", "raw must not be null"}},
+		{"nested pointer", strings.TrimSuffix(valid, "}") + `,"nested":{}}`, []string{"nested.name is required"}},
+		{"recursive", strings.TrimSuffix(valid, "}") + `,"nested":{"name":"x","next":{"name":null}}}`, []string{"nested.next.name must not be null"}},
+		{"slice objects", strings.Replace(valid, `"items":[]`, `"items":[{}, {"name":null}, {"name":"ok"}]`, 1), []string{"items[0].name is required", "items[1].name must not be null"}},
+		{"fixed array", strings.Replace(valid, `"fixed":[{"name":""}]`, `"fixed":[{}]`, 1), []string{"fixed[0].name is required"}},
+		{"map values", strings.Replace(valid, `"lookup":{}`, `"lookup":{"b":{},"a":{"name":null}}`, 1), []string{`lookup["a"].name must not be null`, `lookup["b"].name is required`}},
+		{"custom decoder required", strings.Replace(valid, `"date":"2024-01-02T03:04:05Z"`, `"date":null`, 1), []string{"date must not be null"}},
+		{"duplicate keys", strings.TrimSuffix(valid, "}") + `,"COUNT":null}`, []string{"count must not be null"}},
+		{"merged nested object", strings.TrimSuffix(valid, "}") + `,"nested":{"name":"ok"},"nested":{"next":null}}`, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			called = false
+			w := request(t, app, "POST", "/", tc.body)
+			if len(tc.failures) == 0 {
+				if w.Code != 200 || !called {
+					t.Fatalf("expected successful binding, got %d %s", w.Code, w.Body)
+				}
+				return
+			}
+			problem := checkProblem(t, w, 400)
+			if called || len(problem.Errors) != 1 || !reflect.DeepEqual(problem.Errors["Body"], tc.failures) {
+				t.Fatalf("unexpected validation result %+v (handler called: %t), want %v", problem, called, tc.failures)
+			}
+		})
+	}
+}
+
+type requiredBodyValidationRequest struct {
+	Body struct {
+		Name string `json:"name"`
+	} `siesta:"body"`
+	Validated bool
+}
+
+func (r *requiredBodyValidationRequest) Validate() error {
+	if r.Body.Name == "" {
+		return errors.New("semantic validation ran")
+	}
+	r.Validated = true
+	return nil
+}
+
+func TestRequiredBodyBeforeSemanticValidation(t *testing.T) {
+	app := siesta.New()
+	app.Post("/", func(_ context.Context, r requiredBodyValidationRequest) (bool, error) {
+		return r.Validated, nil
+	})
+	p := checkProblem(t, request(t, app, "POST", "/", `{}`), 400)
+	if p.Detail != "Request binding failed" || !reflect.DeepEqual(p.Errors["Body"], []string{"name is required"}) {
+		t.Fatal(p)
+	}
+	p = checkProblem(t, request(t, app, "POST", "/", `{"name":""}`), 400)
+	if p.Detail != "semantic validation ran" {
+		t.Fatal(p)
+	}
+	checkJSON(t, request(t, app, "POST", "/", `{"name":"valid"}`), `true`)
+}
+
+func TestRequiredBodyCollectionElements(t *testing.T) {
+	app := siesta.New()
+	app.Post("/", func(_ context.Context, r struct {
+		Body []*requiredNode `siesta:"body"`
+	}) (string, error) {
+		return "ok", nil
+	})
+	checkJSON(t, request(t, app, "POST", "/", `[null,{"name":""}]`), `"ok"`)
+	p := checkProblem(t, request(t, app, "POST", "/", `[null,{}]`), 400)
+	if !reflect.DeepEqual(p.Errors["Body"], []string{"[1].name is required"}) {
+		t.Fatal(p)
 	}
 }

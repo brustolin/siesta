@@ -59,7 +59,8 @@ func compileBinding(route, path string, requestType reflect.Type) bindingPlan {
 				invalid("unsupported JSON destination type")
 			}
 			bodySeen = true
-			bind = bindBody
+			schema := compileBodySchema(field.Type, make(map[reflect.Type]*bodySchema))
+			bind = schema.bindBody
 		case "route", "query", "header", "cookie":
 			if source == "route" && !hasWildcard(path, name) {
 				invalid("route wildcard does not exist")
@@ -186,8 +187,8 @@ func readText(source, name string, r *http.Request, query url.Values) (string, b
 	return "", false
 }
 
-func bindBody(r *http.Request, _ url.Values, destination reflect.Value) []string {
-	optional := destination.Kind() == reflect.Pointer
+func (schema *bodySchema) bindBody(r *http.Request, _ url.Values, destination reflect.Value) []string {
+	optional := schema.optional
 	var data []byte
 	if r.Body != nil {
 		var err error
@@ -224,7 +225,7 @@ func bindBody(r *http.Request, _ url.Values, destination reflect.Value) []string
 		}
 		return []string{"Invalid JSON body"}
 	}
-	return nil
+	return schema.validate(data)
 }
 
 func (plan bindingPlan) bind(r *http.Request, destination reflect.Value) *ProblemDetails {
