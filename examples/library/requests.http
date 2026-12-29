@@ -1,0 +1,39 @@
+@baseUrl = http://127.0.0.1:8080/api
+@bookId = 1
+@libraryCard = demo-card
+
+### Add the first book to a fresh library (200)
+POST {{baseUrl}}/books
+Content-Type: application/json
+
+{"title": "The Go Programming Language"}
+
+### List the catalog (200, book available)
+GET {{baseUrl}}/books
+
+### Inspect the book (200, available: true)
+GET {{baseUrl}}/books/{{bookId}}
+
+### Try to borrow without a library card (403)
+POST {{baseUrl}}/books/{{bookId}}/borrow
+
+### Borrow with a library card (200, available: false)
+POST {{baseUrl}}/books/{{bookId}}/borrow
+X-Library-Card: {{libraryCard}}
+
+### Observe the change in the catalog (200, available: false)
+GET {{baseUrl}}/books
+
+### Try to borrow the same book again (409)
+POST {{baseUrl}}/books/{{bookId}}/borrow
+X-Library-Card: {{libraryCard}}
+
+### Return the book (200, available: true)
+POST {{baseUrl}}/books/{{bookId}}/return
+X-Library-Card: {{libraryCard}}
+
+### Confirm that the book can be borrowed again (200, available: true)
+GET {{baseUrl}}/books/{{bookId}}
+
+### Inspect an unknown book (404)
+GET {{baseUrl}}/books/999
