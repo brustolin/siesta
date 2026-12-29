@@ -240,7 +240,7 @@ func TestBodyBinding(t *testing.T) {
 		{"/required", "", "", "", 400}, {"/required", " \t\n", "", "", 400}, {"/required", "null", "", "", 400},
 		{"/required", "{", "", "", 400}, {"/required", `{"title":42}`, "", "", 400}, {"/required", `{} {}`, "", "", 400}, {"/required", `{} trailing`, "", "", 400},
 		{"/required", `{}`, "text/plain", "", 400}, {"/required", `{}`, "application/json; broken", "", 400},
-		{"/optional", "", "", "null", 200}, {"/optional", "null", "", "null", 200}, {"/optional", `"abc"`, "application/json", `"ABC"`, 200}, {"/optional", `42`, "", "", 400},
+		{"/optional", "", "", "", 204}, {"/optional", "null", "", "", 204}, {"/optional", `"abc"`, "application/json", `"ABC"`, 200}, {"/optional", `42`, "", "", 400},
 	} {
 		t.Run(tc.path+tc.body+tc.media, func(t *testing.T) {
 			r := httptest.NewRequest("POST", tc.path, strings.NewReader(tc.body))
@@ -251,6 +251,10 @@ func TestBodyBinding(t *testing.T) {
 			app.ServeHTTP(w, r)
 			if tc.code == 200 {
 				checkJSON(t, w, tc.want)
+			} else if tc.code == 204 {
+				if w.Code != tc.code || w.Body.Len() != 0 || w.Header().Get("Content-Type") != "" {
+					t.Fatal(w.Code, w.Body.String(), w.Header())
+				}
 			} else {
 				p := checkProblem(t, w, 400)
 				if len(p.Errors["Body"]) == 0 {

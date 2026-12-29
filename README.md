@@ -136,7 +136,24 @@ Validation errors always return HTTP 400 and preserve typed field errors.
 
 ## Responses and errors
 
-Successful handlers return HTTP 200 with `application/json`, even for POST or DELETE. Nil values are serialized as JSON `null`. Siesta serializes the response before writing successful headers.
+By default, successful handlers return HTTP 200 with `application/json`, even for POST or DELETE. Nil responses, including typed nil pointers, slices, and maps, return HTTP 204 with an empty body. Non-nil empty collections and other non-nil values are serialized normally. Siesta serializes the response before writing successful headers.
+
+Use `siesta.Response[T]` to customize the HTTP status and headers while returning a typed JSON body.
+
+```go
+func CreateUser(ctx context.Context, req CreateUserRequest) (siesta.Response[User], error) {
+    user := User{Name: req.Name}
+    return siesta.Response[User]{
+        Status:  http.StatusCreated,
+        Headers: http.Header{"Location": {"/users/1"}},
+        Body:    user,
+    }, nil
+}
+```
+
+`Status` accepts codes from 200 through 599 and defaults to 200 when zero. Invalid codes produce a generic HTTP 500. Returned headers replace matching middleware headers, preserving multiple values. JSON responses default to `application/json` unless a Content-Type is supplied.
+
+Convenience functions include `siesta.Created(body)` for 201, `siesta.Accepted(body)` for 202, and `siesta.NoContent()` for 204. A nil `Body` in a non-nil `Response[T]` produces an empty body while preserving the wrapper's status and headers. Responses with an empty body or status 204, 205, or 304 do not receive a default Content-Type. A non-nil handler error takes precedence over any returned response.
 
 Return `siesta.Error` or `*siesta.Error` to specify an HTTP status in the range 400–599, an optional client-facing message, and optional field errors. Constructors include `BadRequest`, `Unauthorized`, `Forbidden`, `NotFound`, and `Conflict`. Wrapped typed errors are supported. Unexpected errors and serialization failures return a generic HTTP 500 response.
 

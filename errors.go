@@ -73,10 +73,10 @@ func typedError(err error) (Error, bool) {
 	return Error{}, false
 }
 
-func isTypedNil(err error) bool {
-	value := reflect.ValueOf(err)
+func isTypedNil(v any) bool {
+	value := reflect.ValueOf(v)
 	switch value.Kind() {
-	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice:
+	case reflect.Chan, reflect.Func, reflect.Interface, reflect.Map, reflect.Pointer, reflect.Slice, reflect.UnsafePointer:
 		return value.IsNil()
 	default:
 		return false
